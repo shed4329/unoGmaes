@@ -23,6 +23,7 @@ public:
     const sf::Texture* optionalBackground(const std::string& key) const;
     const sf::Texture* colorChip(Color color) const;
     const sf::Texture* unoBubble() const;
+    const sf::Texture* ui(const std::string& key) const;
     const sf::Texture* animFrame(AnimKind kind, int frame) const;
     int animFrameCount(AnimKind kind) const;
     sf::IntRect animFrameRect(AnimKind kind, int frame) const;
@@ -46,6 +47,7 @@ private:
     bool loadFont();
     bool loadDeckArt();
     void loadOptionalImages();
+    void loadUiImages();
     void loadSounds();
     void loadMusic();
     void loadAnimations();
@@ -57,6 +59,7 @@ private:
     mutable std::map<std::string, sf::Texture> cardTextures_;
     std::map<std::string, sf::Texture> backgrounds_;
     std::map<Color, sf::Texture> colorChips_;
+    std::map<std::string, sf::Texture> uiTextures_;
     sf::Texture unoBubble_;
     bool hasUnoBubble_ = false;
     bool hasDeckArt_ = false;

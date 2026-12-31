@@ -8,13 +8,15 @@
 #include <cmath>
 #include <ctime>
 #include <filesystem>
-#include <sstream>
 
 namespace uno {
 namespace {
 
 constexpr unsigned kWidth = 1180;
 constexpr unsigned kHeight = 640;
+constexpr float kHumanCardScale = 0.62f;
+constexpr float kCenterCardScale = 0.68f;
+constexpr float kSideCardScale = 0.32f;
 
 sf::String utf8(const std::string& content) {
     return sf::String::fromUtf8(content.begin(), content.end());
@@ -31,6 +33,15 @@ void centerOrigin(sf::Text& text) {
     text.setOrigin(bounds.left + bounds.width / 2.0f, bounds.top + bounds.height / 2.0f);
 }
 
+void drawPlate(sf::RenderWindow& window, sf::FloatRect bounds, sf::Color fill, sf::Color outline = sf::Color(255, 255, 255, 40)) {
+    sf::RectangleShape plate({bounds.width, bounds.height});
+    plate.setPosition(bounds.left, bounds.top);
+    plate.setFillColor(fill);
+    plate.setOutlineThickness(1.5f);
+    plate.setOutlineColor(outline);
+    window.draw(plate);
+}
+
 }  // namespace
 
 App::App(bool screenshotMode, std::string screenshotDir)
@@ -38,7 +49,7 @@ App::App(bool screenshotMode, std::string screenshotDir)
       screenshotMode_(screenshotMode),
       screenshotDir_(std::move(screenshotDir)) {
     window_.setFramerateLimit(60);
-    window_.setPosition({40, 36});
+    window_.setPosition({40, 28});
     if (!assets_.load()) {
         throw std::runtime_error("资源初始化失败");
     }
@@ -46,27 +57,20 @@ App::App(bool screenshotMode, std::string screenshotDir)
         assets_.music().play();
     }
 
-    menuButtons_ = {
-        {{440, 230, 300, 54}, "开始游戏", sf::Color(42, 108, 214)},
-        {{440, 296, 300, 54}, "玩法介绍", sf::Color(220, 48, 48)},
-        {{440, 362, 300, 54}, "关于", sf::Color(46, 168, 78)},
-        {{440, 428, 300, 54}, "读取存档", sf::Color(214, 164, 32)},
-    };
-    hudButtons_ = {
-        {{24, 16, 110, 40}, "返回", sf::Color(70, 70, 78)},
-        {{148, 16, 110, 40}, "保存", sf::Color(42, 108, 214)},
-        {{860, 16, 140, 40}, "叫 UNO", sf::Color(196, 32, 42)},
-        {{1012, 16, 144, 40}, "跳过出牌", sf::Color(70, 70, 78)},
-    };
+    hasHandCursor_ = handCursor_.loadFromSystem(sf::Cursor::Hand);
+    hasArrowCursor_ = arrowCursor_.loadFromSystem(sf::Cursor::Arrow);
+
+    layoutMenu();
+    layoutHud();
     colorButtons_ = {
-        {{380, 310, 90, 90}, "红", toSfColor(Color::Red)},
-        {{490, 310, 90, 90}, "黄", toSfColor(Color::Yellow)},
-        {{600, 310, 90, 90}, "绿", toSfColor(Color::Green)},
-        {{710, 310, 90, 90}, "蓝", toSfColor(Color::Blue)},
+        {{0, 0, 72, 72}, "红", toSfColor(Color::Red), "red"},
+        {{0, 0, 72, 72}, "黄", toSfColor(Color::Yellow), "yellow"},
+        {{0, 0, 72, 72}, "绿", toSfColor(Color::Green), "green"},
+        {{0, 0, 72, 72}, "蓝", toSfColor(Color::Blue), "blue"},
     };
     resultButtons_ = {
-        {{380, 400, 180, 52}, "再来一局", sf::Color(42, 108, 214)},
-        {{620, 400, 180, 52}, "回到菜单", sf::Color(70, 70, 78)},
+        {{390, 392, 180, 50}, "再来一局", sf::Color(42, 108, 214), ""},
+        {{610, 392, 180, 50}, "回到菜单", sf::Color(70, 70, 78), ""},
     };
 
     if (screenshotMode_) {
@@ -88,6 +92,7 @@ int App::run() {
             render();
             saveScreenshot("03-color.png");
             match_.chooseColor(Color::Red);
+            overlay_ = Overlay::None;
         }
         render();
         saveScreenshot("04-table.png");
@@ -119,6 +124,34 @@ int App::hitButton(const std::vector<Button>& buttons, sf::Vector2f point) const
     return -1;
 }
 
+void App::layoutMenu() {
+    menuButtons_.clear();
+    const char* keys[] = {"start", "intro", "about", "load"};
+    const char* labels[] = {"开始游戏", "玩法介绍", "关于", "读取存档"};
+    const sf::Color colors[] = {
+        sf::Color(42, 108, 214), sf::Color(220, 48, 48), sf::Color(46, 168, 78), sf::Color(214, 164, 32)};
+    float y = 176.0f;
+    for (int i = 0; i < 4; ++i) {
+        float width = 280.0f;
+        float height = 56.0f;
+        if (const auto* texture = assets_.ui(keys[i])) {
+            const float scale = 0.58f;
+            width = texture->getSize().x * scale;
+            height = texture->getSize().y * scale;
+        }
+        const float x = (kWidth - width) / 2.0f;
+        menuButtons_.push_back({{x, y, width, height}, labels[i], colors[i], keys[i]});
+        y += height + 16.0f;
+    }
+}
+
+void App::layoutHud() {
+    hudButtons_ = {
+        {{18, 14, 44, 44}, "返回", sf::Color(70, 70, 78), "back"},
+        {{70, 14, 44, 44}, "保存", sf::Color(42, 108, 214), "save"},
+    };
+}
+
 void App::layoutHumanCards() {
     humanCardBounds_.clear();
     const auto& hand = match_.player(kHumanIndex).hand;
@@ -126,16 +159,16 @@ void App::layoutHumanCards() {
     if (n == 0) {
         return;
     }
-    const float cardW = 84.0f;
-    const float cardH = 126.0f;
-    const float maxWidth = 860.0f;
-    float gap = 90.0f;
+    const float cardH = 210.0f * kHumanCardScale;
+    const float cardW = cardH * 240.0f / 360.0f;
+    const float maxWidth = 900.0f;
+    float gap = 92.0f;
     if (n > 1) {
-        gap = std::min(90.0f, (maxWidth - cardW) / static_cast<float>(n - 1));
+        gap = std::min(92.0f, (maxWidth - cardW) / static_cast<float>(n - 1));
     }
     const float total = cardW + gap * static_cast<float>(std::max(0, n - 1));
     float x = (kWidth - total) / 2.0f;
-    const float y = 500.0f;
+    const float y = 486.0f;
     for (int i = 0; i < n; ++i) {
         humanCardBounds_.push_back({x, y, cardW, cardH});
         x += gap;
@@ -144,11 +177,35 @@ void App::layoutHumanCards() {
 
 int App::hitHumanCard(sf::Vector2f point) const {
     for (int i = static_cast<int>(humanCardBounds_.size()) - 1; i >= 0; --i) {
-        if (humanCardBounds_[i].contains(point)) {
+        sf::FloatRect box = humanCardBounds_[i];
+        if (hoverCard_ == i) {
+            box.top -= 16.0f;
+            box.height += 16.0f;
+        }
+        if (box.contains(point)) {
             return i;
         }
     }
     return -1;
+}
+
+bool App::humanChoosingColor() const {
+    return overlay_ == Overlay::Color && match_.phase() == TurnPhase::ChooseColor;
+}
+
+bool App::humanCanDraw() const {
+    if (screen_ != Screen::Game || overlay_ != Overlay::None) {
+        return false;
+    }
+    if (match_.currentPlayer() != kHumanIndex || match_.phase() != TurnPhase::Play) {
+        return false;
+    }
+    return match_.pendingDraw() > 0 || !match_.humanHasPlayableCard();
+}
+
+void App::showBanner(const std::string& text, float seconds) {
+    banner_ = text;
+    bannerTimer_ = seconds;
 }
 
 void App::startGame(std::uint32_t seed) {
@@ -166,8 +223,7 @@ void App::loadGame() {
     SaveData data;
     std::string error;
     if (!readSaveFile(defaultSavePath(), data, error) || !match_.loadFrom(data, error)) {
-        overlay_ = Overlay::About;
-        banner_ = error;
+        showBanner(error.empty() ? "没有可读取的存档" : error, 2.2f);
         logError(error);
         return;
     }
@@ -175,7 +231,7 @@ void App::loadGame() {
     overlay_ = Overlay::None;
     banner_.clear();
     bannerTimer_ = 0.0f;
-    if (match_.phase() == TurnPhase::ChooseColor) {
+    if (match_.phase() == TurnPhase::ChooseColor && match_.currentPlayer() == kHumanIndex) {
         overlay_ = Overlay::Color;
     } else if (match_.phase() == TurnPhase::Finished) {
         overlay_ = Overlay::Result;
@@ -187,12 +243,10 @@ void App::loadGame() {
 void App::saveGame() {
     std::string error;
     if (!writeSaveFile(defaultSavePath(), captureSave(match_), error)) {
-        banner_ = error;
-        bannerTimer_ = 2.0f;
+        showBanner(error);
         return;
     }
-    banner_ = "已保存到 " + defaultSavePath();
-    bannerTimer_ = 2.0f;
+    showBanner("已保存", 1.6f);
 }
 
 void App::afterHumanAction() {
@@ -207,23 +261,105 @@ void App::afterHumanAction() {
     aiTimer_ = 0.75f;
 }
 
+void App::goToMenu() {
+    screen_ = Screen::Menu;
+    overlay_ = Overlay::None;
+    banner_.clear();
+    bannerTimer_ = 0.0f;
+}
+
+void App::playCardAt(int cardIndex) {
+    auto result = match_.playCard(kHumanIndex, cardIndex);
+    if (!result.ok) {
+        showBanner(result.message, 1.5f);
+        return;
+    }
+    const Card& top = match_.topCard();
+    if (top.rank == Rank::Skip) {
+        assets_.playSkip();
+    } else if (top.rank == Rank::Reverse) {
+        assets_.playReverse();
+    } else if (top.rank == Rank::DrawTwo || top.rank == Rank::WildDrawFour) {
+        assets_.playDraw();
+    }
+    maybeAnimate(top);
+    afterHumanAction();
+}
+
+void App::drawFromPile() {
+    auto result = match_.drawCard(kHumanIndex);
+    if (!result.ok) {
+        showBanner(result.message, 1.5f);
+        return;
+    }
+    assets_.playDraw();
+    afterHumanAction();
+}
+
+void App::passTurn() {
+    if (match_.phase() == TurnPhase::AfterDraw && match_.currentPlayer() == kHumanIndex) {
+        match_.passAfterDraw(kHumanIndex);
+        afterHumanAction();
+    }
+}
+
+void App::callUno() {
+    if (match_.phase() == TurnPhase::UnoCall) {
+        match_.callUno();
+        afterHumanAction();
+    }
+}
+
 void App::handleEvent(const sf::Event& event) {
     if (event.type == sf::Event::Closed) {
         window_.close();
         return;
     }
+
+    if (event.type == sf::Event::KeyPressed) {
+        if (event.key.code == sf::Keyboard::Escape) {
+            if (overlay_ == Overlay::Intro || overlay_ == Overlay::About) {
+                overlay_ = Overlay::None;
+            } else if (screen_ == Screen::Game && overlay_ != Overlay::Color && overlay_ != Overlay::Result) {
+                goToMenu();
+            }
+            return;
+        }
+        if (screen_ == Screen::Game && overlay_ == Overlay::None) {
+            if (event.key.code == sf::Keyboard::S) {
+                assets_.playClick();
+                saveGame();
+            } else if (event.key.code == sf::Keyboard::U) {
+                assets_.playClick();
+                callUno();
+            } else if (event.key.code == sf::Keyboard::Space) {
+                assets_.playClick();
+                if (match_.phase() == TurnPhase::AfterDraw) {
+                    passTurn();
+                } else if (humanCanDraw()) {
+                    drawFromPile();
+                }
+            }
+        }
+        return;
+    }
+
     if (event.type != sf::Event::MouseButtonPressed || event.mouseButton.button != sf::Mouse::Left) {
         return;
     }
     const sf::Vector2f point = mouse();
-    assets_.playClick();
 
     if (screen_ == Screen::Menu) {
         if (overlay_ == Overlay::Intro || overlay_ == Overlay::About) {
+            assets_.playClick();
             overlay_ = Overlay::None;
             return;
         }
         const int hit = hitButton(menuButtons_, point);
+        if (hit < 0) {
+            return;
+        }
+        assets_.playClick();
         if (hit == 0) {
             startGame(static_cast<std::uint32_t>(std::time(nullptr)));
         } else if (hit == 1) {
@@ -238,18 +374,22 @@ void App::handleEvent(const sf::Event& event) {
 
     if (overlay_ == Overlay::Result) {
         const int hit = hitButton(resultButtons_, point);
+        if (hit < 0) {
+            return;
+        }
+        assets_.playClick();
         if (hit == 0) {
             startGame(seed_ + 1);
-        } else if (hit == 1) {
-            screen_ = Screen::Menu;
-            overlay_ = Overlay::None;
+        } else {
+            goToMenu();
         }
         return;
     }
 
-    if (overlay_ == Overlay::Color || match_.phase() == TurnPhase::ChooseColor) {
+    if (humanChoosingColor()) {
         const int hit = hitButton(colorButtons_, point);
         if (hit >= 0) {
+            assets_.playClick();
             const Color colors[] = {Color::Red, Color::Yellow, Color::Green, Color::Blue};
             match_.chooseColor(colors[hit]);
             overlay_ = Overlay::None;
@@ -260,24 +400,24 @@ void App::handleEvent(const sf::Event& event) {
 
     const int hud = hitButton(hudButtons_, point);
     if (hud == 0) {
-        screen_ = Screen::Menu;
-        overlay_ = Overlay::None;
-        banner_.clear();
-        bannerTimer_ = 0.0f;
+        assets_.playClick();
+        goToMenu();
         return;
     }
     if (hud == 1) {
+        assets_.playClick();
         saveGame();
         return;
     }
-    if (hud == 2 && match_.phase() == TurnPhase::UnoCall) {
-        match_.callUno();
-        afterHumanAction();
+    if (unoButtonBounds_.contains(point) && match_.phase() == TurnPhase::UnoCall) {
+        assets_.playClick();
+        callUno();
         return;
     }
-    if (hud == 3 && match_.phase() == TurnPhase::AfterDraw && match_.currentPlayer() == kHumanIndex) {
-        match_.passAfterDraw(kHumanIndex);
-        afterHumanAction();
+    if (passButtonBounds_.contains(point) && match_.phase() == TurnPhase::AfterDraw &&
+        match_.currentPlayer() == kHumanIndex) {
+        assets_.playClick();
+        passTurn();
         return;
     }
 
@@ -291,35 +431,14 @@ void App::handleEvent(const sf::Event& event) {
     layoutHumanCards();
     const int cardIndex = hitHumanCard(point);
     if (cardIndex >= 0) {
-        auto result = match_.playCard(kHumanIndex, cardIndex);
-        if (!result.ok) {
-            banner_ = result.message;
-            bannerTimer_ = 1.6f;
-        } else {
-            const Card& top = match_.topCard();
-            if (top.rank == Rank::Skip) {
-                assets_.playSkip();
-            } else if (top.rank == Rank::Reverse) {
-                assets_.playReverse();
-            } else if (top.rank == Rank::DrawTwo || top.rank == Rank::WildDrawFour) {
-                assets_.playDraw();
-            }
-            maybeAnimate(top);
-            afterHumanAction();
-        }
+        assets_.playClick();
+        playCardAt(cardIndex);
         return;
     }
 
-    const sf::FloatRect drawPile(455, 250, 90, 135);
-    if (drawPile.contains(point)) {
-        auto result = match_.drawCard(kHumanIndex);
-        if (!result.ok) {
-            banner_ = result.message;
-            bannerTimer_ = 1.6f;
-        } else {
-            assets_.playDraw();
-            afterHumanAction();
-        }
+    if (drawPileBounds_.contains(point)) {
+        assets_.playClick();
+        drawFromPile();
     }
 }
 
@@ -332,13 +451,11 @@ void App::updateAi(float dt) {
         return;
     }
     if (match_.phase() == TurnPhase::ChooseColor) {
-        if (match_.currentPlayer() != kHumanIndex && match_.player(match_.currentPlayer()).human == false) {
-            // Color choice belongs to the player who just played the wild card.
-        }
         if (overlay_ != Overlay::Color && match_.currentPlayer() == kHumanIndex) {
             overlay_ = Overlay::Color;
         }
         if (match_.currentPlayer() != kHumanIndex) {
+            overlay_ = Overlay::None;
             aiTimer_ -= dt;
             if (aiTimer_ <= 0.0f) {
                 match_.chooseColor(chooseAiColor(match_, match_.currentPlayer()));
@@ -394,6 +511,11 @@ void App::update(float dt) {
         updateAi(dt);
         layoutHumanCards();
         hoverCard_ = hitHumanCard(mouse());
+        if (hoverCard_ >= 0 && !match_.canHumanPlay(hoverCard_)) {
+            hoverCard_ = -1;
+        }
+    } else {
+        hoverCard_ = -1;
     }
     if (animating_) {
         animTimer_ += dt;
@@ -405,6 +527,30 @@ void App::update(float dt) {
                 animating_ = false;
             }
         }
+    }
+    updateCursor();
+}
+
+void App::updateCursor() {
+    if (screenshotMode_ || !hasHandCursor_ || !hasArrowCursor_) {
+        return;
+    }
+    const auto point = mouse();
+    bool hand = false;
+    if (screen_ == Screen::Menu) {
+        hand = overlay_ != Overlay::None || hitButton(menuButtons_, point) >= 0;
+    } else if (overlay_ == Overlay::Result) {
+        hand = hitButton(resultButtons_, point) >= 0;
+    } else if (humanChoosingColor()) {
+        hand = hitButton(colorButtons_, point) >= 0;
+    } else {
+        hand = hitButton(hudButtons_, point) >= 0 || unoButtonBounds_.contains(point) ||
+               passButtonBounds_.contains(point) || hoverCard_ >= 0 ||
+               (humanCanDraw() && drawPileBounds_.contains(point));
+    }
+    if (hand != cursorHand_) {
+        window_.setMouseCursor(hand ? handCursor_ : arrowCursor_);
+        cursorHand_ = hand;
     }
 }
 
@@ -419,22 +565,72 @@ void App::drawButton(const Button& button, bool hover) {
     }
     shape.setFillColor(color);
     shape.setOutlineThickness(2);
-    shape.setOutlineColor(sf::Color(255, 255, 255, 80));
+    shape.setOutlineColor(sf::Color(255, 255, 255, 90));
     window_.draw(shape);
 
-    auto text = makeText(assets_.font(), button.label, 24, sf::Color::White);
+    auto text = makeText(assets_.font(), button.label, 22, sf::Color::White);
     centerOrigin(text);
     text.setPosition(button.bounds.left + button.bounds.width / 2.0f,
                      button.bounds.top + button.bounds.height / 2.0f);
     window_.draw(text);
 }
 
-void App::drawCard(const Card& card, sf::Vector2f pos, float scale, bool highlight) {
+void App::drawImageButton(const Button& button, bool hover) {
+    const sf::Texture* texture = assets_.ui(button.textureKey);
+    if (!texture) {
+        drawButton(button, hover);
+        return;
+    }
+    sf::Sprite sprite(*texture);
+    const float scale = button.bounds.width / static_cast<float>(texture->getSize().x);
+    const float drawScale = hover ? scale * 1.04f : scale;
+    sprite.setScale(drawScale, drawScale);
+    const float width = texture->getSize().x * drawScale;
+    const float height = texture->getSize().y * drawScale;
+    sprite.setPosition(button.bounds.left + (button.bounds.width - width) / 2.0f,
+                       button.bounds.top + (button.bounds.height - height) / 2.0f);
+    if (hover) {
+        sprite.setColor(sf::Color(255, 255, 255, 255));
+        sf::RectangleShape glow({width + 10.0f, height + 10.0f});
+        glow.setPosition(sprite.getPosition().x - 5.0f, sprite.getPosition().y - 5.0f);
+        glow.setFillColor(sf::Color(255, 255, 255, 28));
+        window_.draw(glow);
+    }
+    window_.draw(sprite);
+}
+
+void App::drawIconButton(const Button& button, bool hover, const std::string& caption) {
+    const sf::Texture* texture = assets_.ui(button.textureKey);
+    drawPlate(window_, {button.bounds.left - 4.0f, button.bounds.top - 4.0f, button.bounds.width + 8.0f,
+                        button.bounds.height + 22.0f},
+              sf::Color(0, 0, 0, hover ? 150 : 110));
+    if (texture) {
+        sf::Sprite sprite(*texture);
+        const float scale = button.bounds.width / static_cast<float>(texture->getSize().x);
+        sprite.setScale(scale, scale);
+        sprite.setPosition(button.bounds.left, button.bounds.top);
+        if (hover) {
+            sprite.setColor(sf::Color(255, 255, 230));
+        }
+        window_.draw(sprite);
+    } else {
+        drawButton(button, hover);
+    }
+    auto text = makeText(assets_.font(), caption, 14, sf::Color::White);
+    centerOrigin(text);
+    text.setPosition(button.bounds.left + button.bounds.width / 2.0f, button.bounds.top + button.bounds.height + 10.0f);
+    window_.draw(text);
+}
+
+void App::drawCard(const Card& card, sf::Vector2f pos, float scale, bool highlight, bool dim) {
     const sf::Texture& texture = assets_.cardTexture(card, match_.currentColor());
     sf::Sprite sprite(texture);
     const float fit = (210.0f * scale) / static_cast<float>(texture.getSize().y);
     sprite.setScale(fit, fit);
     sprite.setPosition(pos);
+    if (dim) {
+        sprite.setColor(sf::Color(150, 150, 150, 230));
+    }
     if (highlight) {
         sf::RectangleShape glow({sprite.getGlobalBounds().width + 8, sprite.getGlobalBounds().height + 8});
         glow.setPosition(pos.x - 4, pos.y - 4);
@@ -492,7 +688,7 @@ void App::drawAnimation() {
     sprite.setTextureRect(assets_.animFrameRect(animKind_, animFrame_));
     const auto rect = sprite.getTextureRect();
     sprite.setOrigin(rect.width / 2.0f, rect.height / 2.0f);
-    sprite.setPosition(kWidth / 2.0f, kHeight / 2.0f - 20.0f);
+    sprite.setPosition(kWidth / 2.0f, kHeight / 2.0f - 24.0f);
     window_.draw(sprite);
 }
 
@@ -502,239 +698,324 @@ void App::drawMenu() {
         sprite.setScale(kWidth / sprite.getLocalBounds().width, kHeight / sprite.getLocalBounds().height);
         window_.draw(sprite);
         sf::RectangleShape dim({static_cast<float>(kWidth), static_cast<float>(kHeight)});
-        dim.setFillColor(sf::Color(0, 0, 0, 50));
+        dim.setFillColor(sf::Color(0, 0, 0, 36));
         window_.draw(dim);
     } else {
         window_.clear(sf::Color(168, 28, 36));
-        sf::CircleShape sun(200);
-        sun.setFillColor(sf::Color(242, 196, 36, 70));
-        sun.setPosition(390, 20);
-        window_.draw(sun);
-        const Card deco[] = {
-            {Color::Red, Rank::N7}, {Color::Yellow, Rank::Skip}, {Color::Green, Rank::Reverse},
-            {Color::Blue, Rank::DrawTwo}, {Color::Wild, Rank::Wild},
-        };
-        const sf::Vector2f spots[] = {{70, 70}, {980, 70}, {90, 430}, {960, 430}, {70, 250}};
-        for (int i = 0; i < 5; ++i) {
-            drawCard(deco[i], spots[i], 0.7f, false);
-        }
     }
-
-    auto title = makeText(assets_.font(), "UNO", 84, sf::Color::White);
-    centerOrigin(title);
-    title.setPosition(kWidth / 2.0f, 108);
-    window_.draw(title);
-
-    auto subtitle = makeText(assets_.font(), "本地对战  ·  你对阵三名电脑", 22, sf::Color(255, 236, 210));
-    centerOrigin(subtitle);
-    subtitle.setPosition(kWidth / 2.0f, 176);
-    window_.draw(subtitle);
 
     const auto point = mouse();
     for (const auto& button : menuButtons_) {
-        drawButton(button, button.bounds.contains(point));
+        drawImageButton(button, button.bounds.contains(point) && overlay_ == Overlay::None);
+    }
+
+    auto hint = makeText(assets_.font(), "点击按钮开始  ·  Esc 关闭说明", 16, sf::Color(255, 236, 210));
+    centerOrigin(hint);
+    hint.setPosition(kWidth / 2.0f, 612);
+    window_.draw(hint);
+
+    if (bannerTimer_ > 0.0f && !banner_.empty()) {
+        drawBanner();
+    }
+}
+
+void App::drawSeat(int index, sf::Vector2f namePos, const char* arrowKey) {
+    const auto& player = match_.player(index);
+    std::string label = player.name + "  " + std::to_string(player.hand.size()) + " 张";
+    const bool active = match_.currentPlayer() == index && match_.phase() != TurnPhase::Finished;
+    auto text = makeText(assets_.font(), label, 18, active ? sf::Color(255, 236, 140) : sf::Color::White);
+    const auto bounds = text.getLocalBounds();
+    sf::FloatRect plate{namePos.x - 8.0f, namePos.y - 4.0f, bounds.width + 18.0f, bounds.height + 12.0f};
+    drawPlate(window_, plate, sf::Color(0, 0, 0, active ? 170 : 120),
+              active ? sf::Color(255, 220, 90, 180) : sf::Color(255, 255, 255, 40));
+    text.setPosition(namePos);
+    window_.draw(text);
+
+    if (active) {
+        if (const auto* arrow = assets_.ui(arrowKey)) {
+            sf::Sprite sprite(*arrow);
+            sprite.setScale(0.7f, 0.7f);
+            sprite.setPosition(plate.left + plate.width + 6.0f, plate.top + 2.0f);
+            window_.draw(sprite);
+        }
+    }
+    if (player.hand.size() == 1) {
+        if (const auto* bubble = assets_.unoBubble()) {
+            sf::Sprite sprite(*bubble);
+            sprite.setScale(0.22f, 0.22f);
+            sprite.setPosition(plate.left, plate.top + plate.height + 4.0f);
+            window_.draw(sprite);
+        }
     }
 }
 
 void App::drawHands() {
-    const float backScale = 0.34f;
     const int leftCount = static_cast<int>(match_.player(1).hand.size());
     const int rightCount = static_cast<int>(match_.player(3).hand.size());
-    const float sideGap = 16.0f;
-    // Left AI: keep the whole stack inside the window.
+    const float sideCardH = 210.0f * kSideCardScale;
+    const float leftTop = 162.0f;
+    const float sideBottom = 468.0f;
+    auto sideGapFor = [&](int count) {
+        if (count <= 1) {
+            return 15.0f;
+        }
+        return std::min(15.0f, (sideBottom - leftTop - sideCardH) / static_cast<float>(count - 1));
+    };
+    const float leftGap = sideGapFor(leftCount);
+    const float rightGap = sideGapFor(rightCount);
     for (int i = 0; i < leftCount; ++i) {
-        drawBack({28.0f, 150.0f + i * sideGap}, backScale, 0);
+        drawBack({22.0f, leftTop + i * leftGap}, kSideCardScale, 0);
     }
-    // Top AI
     const int topCount = static_cast<int>(match_.player(2).hand.size());
-    const float topGap = 26.0f;
-    const float topWidth = 48.0f + topGap * static_cast<float>(std::max(0, topCount - 1));
+    const float topGap = topCount > 12 ? 18.0f : 24.0f;
+    const float topCardW = sideCardH * 240.0f / 360.0f;
+    const float topWidth = topCardW + topGap * static_cast<float>(std::max(0, topCount - 1));
     float topX = (kWidth - topWidth) / 2.0f;
     for (int i = 0; i < topCount; ++i) {
-        drawBack({topX + i * topGap, 64}, backScale, 0);
+        drawBack({topX + i * topGap, 96.0f}, kSideCardScale, 0);
     }
-    // Right AI
     for (int i = 0; i < rightCount; ++i) {
-        drawBack({kWidth - 76.0f, 150.0f + i * sideGap}, backScale, 0);
+        drawBack({kWidth - 70.0f, leftTop + i * rightGap}, kSideCardScale, 0);
     }
 
-    auto nameAt = [&](int index, sf::Vector2f pos) {
-        std::string label = match_.player(index).name + "  " + std::to_string(match_.player(index).hand.size()) + " 张";
-        if (match_.currentPlayer() == index && match_.phase() != TurnPhase::Finished) {
-            label += "  <";
-        }
-        auto text = makeText(assets_.font(), label, 20, sf::Color::White);
-        const auto bounds = text.getLocalBounds();
-        sf::RectangleShape plate({bounds.width + 12.0f, bounds.height + 10.0f});
-        plate.setPosition(pos.x - 4.0f, pos.y - 2.0f);
-        plate.setFillColor(sf::Color(0, 0, 0, 120));
-        window_.draw(plate);
-        text.setPosition(pos);
-        window_.draw(text);
-    };
-    nameAt(1, {28, 118});
-    nameAt(2, {kWidth / 2.0f - 50.0f, 38});
-    nameAt(3, {kWidth - 130.0f, 118});
-    nameAt(0, {28, 468});
+    drawSeat(1, {22, 128}, "left");
+    drawSeat(2, {kWidth / 2.0f - 54.0f, 68}, "up");
+    drawSeat(3, {kWidth - 128.0f, 128}, "right");
+    drawSeat(0, {22, 452}, "down");
 
     layoutHumanCards();
+    const bool humanTurn = match_.currentPlayer() == kHumanIndex &&
+                           (match_.phase() == TurnPhase::Play || match_.phase() == TurnPhase::AfterDraw);
     for (int i = 0; i < static_cast<int>(match_.player(0).hand.size()); ++i) {
         const auto& box = humanCardBounds_[i];
         const bool playable = match_.canHumanPlay(i);
         const bool hover = hoverCard_ == i;
-        const float y = box.top - (hover || playable ? 12.0f : 0.0f);
-        drawCard(match_.player(0).hand[i], {box.left, y}, 0.6f, playable);
+        const float y = box.top - (hover ? 16.0f : 0.0f);
+        drawCard(match_.player(0).hand[i], {box.left, y}, kHumanCardScale, playable, humanTurn && !playable);
     }
 }
 
 void App::drawCenter() {
-    drawBack({455, 250}, 0.64f, 0);
-    auto pile = makeText(assets_.font(), "摸牌 " + std::to_string(match_.deck().drawCount()), 18, sf::Color::White);
-    sf::RectangleShape pilePlate({78, 26});
-    pilePlate.setPosition(451, 386);
-    pilePlate.setFillColor(sf::Color(0, 0, 0, 120));
-    window_.draw(pilePlate);
-    pile.setPosition(455, 388);
+    const float cardH = 210.0f * kCenterCardScale;
+    const float cardW = cardH * 240.0f / 360.0f;
+    const sf::Vector2f drawPos{448.0f, 248.0f};
+    const sf::Vector2f discardPos{648.0f, 248.0f};
+    drawPileBounds_ = {drawPos.x, drawPos.y, cardW, cardH};
+
+    const bool canDraw = humanCanDraw();
+    if (canDraw) {
+        sf::RectangleShape glow({cardW + 10.0f, cardH + 10.0f});
+        glow.setPosition(drawPos.x - 5.0f, drawPos.y - 5.0f);
+        glow.setFillColor(sf::Color::Transparent);
+        glow.setOutlineThickness(3);
+        glow.setOutlineColor(sf::Color(255, 230, 90, 220));
+        window_.draw(glow);
+    }
+    drawBack(drawPos, kCenterCardScale, 0);
+
+    auto pile = makeText(assets_.font(), "摸牌 " + std::to_string(match_.deck().drawCount()), 16, sf::Color::White);
+    const auto pileBounds = pile.getLocalBounds();
+    drawPlate(window_, {drawPos.x, drawPos.y + cardH + 8.0f, std::max(86.0f, pileBounds.width + 16.0f), 24.0f},
+              sf::Color(0, 0, 0, 140));
+    pile.setPosition(drawPos.x + 8.0f, drawPos.y + cardH + 10.0f);
     window_.draw(pile);
 
-    drawCard(match_.topCard(), {635, 250}, 0.64f, false);
+    drawCard(match_.topCard(), discardPos, kCenterCardScale, false, false);
 
+    const float chipX = 568.0f;
+    const float chipY = 292.0f;
     if (const auto* chipTex = assets_.colorChip(match_.currentColor())) {
         sf::Sprite chip(*chipTex);
-        chip.setPosition(572, 228);
+        chip.setScale(0.9f, 0.9f);
+        chip.setPosition(chipX, chipY);
         window_.draw(chip);
     } else {
         sf::CircleShape chip(18);
         chip.setFillColor(toSfColor(match_.currentColor()));
         chip.setOutlineThickness(3);
         chip.setOutlineColor(sf::Color::White);
-        chip.setPosition(572, 220);
+        chip.setPosition(chipX, chipY);
         window_.draw(chip);
     }
 
-    auto color = makeText(assets_.font(), "当前颜色 " + colorName(match_.currentColor()), 18, sf::Color::White);
+    auto color = makeText(assets_.font(), colorName(match_.currentColor()), 16, sf::Color::White);
     centerOrigin(color);
-    color.setPosition(590, 210);
-    sf::RectangleShape colorPlate({120, 26});
-    colorPlate.setOrigin(60, 13);
-    colorPlate.setPosition(590, 210);
-    colorPlate.setFillColor(sf::Color(0, 0, 0, 120));
-    window_.draw(colorPlate);
+    drawPlate(window_, {chipX - 8.0f, chipY + 48.0f, 60.0f, 24.0f}, sf::Color(0, 0, 0, 140));
+    color.setPosition(chipX + 22.0f, chipY + 60.0f);
     window_.draw(color);
 
-    auto dir = makeText(assets_.font(), match_.direction() == 1 ? "方向 顺时针" : "方向 逆时针", 18, sf::Color::White);
-    sf::RectangleShape dirPlate({120, 26});
-    dirPlate.setPosition(524, 416);
-    dirPlate.setFillColor(sf::Color(0, 0, 0, 120));
-    window_.draw(dirPlate);
-    dir.setPosition(530, 418);
+    const char* dirKey = match_.direction() == 1 ? "right" : "left";
+    drawPlate(window_, {528.0f, 412.0f, 124.0f, 30.0f}, sf::Color(0, 0, 0, 150));
+    if (const auto* arrow = assets_.ui(dirKey)) {
+        sf::Sprite sprite(*arrow);
+        sprite.setScale(0.7f, 0.7f);
+        sprite.setPosition(536.0f, 416.0f);
+        window_.draw(sprite);
+    }
+    auto dir = makeText(assets_.font(), match_.direction() == 1 ? "顺时针" : "逆时针", 16, sf::Color::White);
+    dir.setPosition(564.0f, 417.0f);
     window_.draw(dir);
+
+    if (match_.pendingDraw() > 0) {
+        auto pending = makeText(assets_.font(), "待摸 +" + std::to_string(match_.pendingDraw()), 18, sf::Color(255, 220, 120));
+        const auto pendingBounds = pending.getLocalBounds();
+        const float pendingW = pendingBounds.width + 20.0f;
+        drawPlate(window_, {(kWidth - pendingW) / 2.0f, 176.0f, pendingW, 26.0f}, sf::Color(0, 0, 0, 160));
+        centerOrigin(pending);
+        pending.setPosition(kWidth / 2.0f, 189.0f);
+        window_.draw(pending);
+    }
 }
 
 void App::drawHud() {
     const auto point = mouse();
-    drawButton(hudButtons_[0], hudButtons_[0].bounds.contains(point));
-    drawButton(hudButtons_[1], hudButtons_[1].bounds.contains(point));
+    drawIconButton(hudButtons_[0], hudButtons_[0].bounds.contains(point), "返回");
+    drawIconButton(hudButtons_[1], hudButtons_[1].bounds.contains(point), "保存");
+
+    unsigned statusSize = 20;
+    auto status = makeText(assets_.font(), match_.status(), statusSize, sf::Color::White);
+    while (status.getLocalBounds().width > 680.0f && statusSize > 14) {
+        --statusSize;
+        status = makeText(assets_.font(), match_.status(), statusSize, sf::Color::White);
+    }
+    const auto statusBounds = status.getLocalBounds();
+    const float statusW = std::min(720.0f, statusBounds.width + 28.0f);
+    drawPlate(window_, {(kWidth - statusW) / 2.0f, 16.0f, statusW, 34.0f}, sf::Color(0, 0, 0, 150));
+    centerOrigin(status);
+    status.setPosition(kWidth / 2.0f, 33.0f);
+    window_.draw(status);
+
+    unoButtonBounds_ = {};
+    passButtonBounds_ = {};
     if (match_.phase() == TurnPhase::UnoCall) {
-        drawButton(hudButtons_[2], hudButtons_[2].bounds.contains(point));
-        auto timer = makeText(assets_.font(), "剩余 " + std::to_string(std::max(0, static_cast<int>(std::ceil(match_.unoTimer())))) + " 秒",
-                              20, sf::Color(255, 230, 120));
-        timer.setPosition(860, 62);
+        unoButtonBounds_ = {1048.0f, 14.0f, 56.0f, 56.0f};
+        const bool hover = unoButtonBounds_.contains(point);
+        drawPlate(window_, {1040.0f, 10.0f, 120.0f, 78.0f}, sf::Color(0, 0, 0, hover ? 170 : 130),
+                  sf::Color(255, 220, 90, 180));
+        if (const auto* texture = assets_.ui("unoButton")) {
+            sf::Sprite sprite(*texture);
+            const float scale = 56.0f / static_cast<float>(texture->getSize().x);
+            sprite.setScale(scale, scale);
+            sprite.setPosition(unoButtonBounds_.left, unoButtonBounds_.top);
+            window_.draw(sprite);
+        }
+        auto label = makeText(assets_.font(), "叫 UNO", 16, sf::Color(255, 236, 140));
+        label.setPosition(1102.0f, 22.0f);
+        window_.draw(label);
+        auto timer = makeText(assets_.font(),
+                              std::to_string(std::max(0, static_cast<int>(std::ceil(match_.unoTimer())))) + " 秒", 16,
+                              sf::Color::White);
+        timer.setPosition(1102.0f, 44.0f);
         window_.draw(timer);
     }
     if (match_.phase() == TurnPhase::AfterDraw && match_.currentPlayer() == kHumanIndex) {
-        drawButton(hudButtons_[3], hudButtons_[3].bounds.contains(point));
+        passButtonBounds_ = {1018.0f, 16.0f, 140.0f, 40.0f};
+        drawButton({passButtonBounds_, "跳过出牌", sf::Color(70, 70, 78), ""}, passButtonBounds_.contains(point));
     }
 
-    auto status = makeText(assets_.font(), match_.status(), 22, sf::Color::White);
-    const auto statusBounds = status.getLocalBounds();
-    sf::RectangleShape statusPlate({statusBounds.width + 16.0f, 32.0f});
-    statusPlate.setPosition(272, 18);
-    statusPlate.setFillColor(sf::Color(0, 0, 0, 130));
-    window_.draw(statusPlate);
-    status.setPosition(280, 22);
-    window_.draw(status);
+    drawBanner();
+}
 
-    if (bannerTimer_ > 0.0f && !banner_.empty()) {
-        auto banner = makeText(assets_.font(), banner_, 18, sf::Color(255, 230, 120));
-        const auto bounds = banner.getLocalBounds();
-        sf::RectangleShape toast({bounds.width + 20.0f, 28.0f});
-        toast.setPosition(492, 18);
-        toast.setFillColor(sf::Color(20, 40, 28, 220));
-        window_.draw(toast);
-        banner.setPosition(502, 20);
-        window_.draw(banner);
+void App::drawBanner() {
+    if (bannerTimer_ <= 0.0f || banner_.empty()) {
+        return;
     }
+    auto banner = makeText(assets_.font(), banner_, 18, sf::Color(255, 230, 120));
+    const auto bounds = banner.getLocalBounds();
+    const float width = bounds.width + 28.0f;
+    const float x = (kWidth - width) / 2.0f;
+    const float y = screen_ == Screen::Menu ? 128.0f : 448.0f;
+    drawPlate(window_, {x, y, width, 30.0f}, sf::Color(20, 40, 28, 220), sf::Color(255, 230, 120, 80));
+    banner.setPosition(x + 14.0f, y + 4.0f);
+    window_.draw(banner);
 }
 
 void App::drawDialog(const std::string& title, const std::string& body) {
     sf::RectangleShape dim({static_cast<float>(kWidth), static_cast<float>(kHeight)});
-    dim.setFillColor(sf::Color(0, 0, 0, 150));
+    dim.setFillColor(sf::Color(0, 0, 0, 160));
     window_.draw(dim);
 
-    sf::RectangleShape panel({760, 340});
-    panel.setPosition(210, 140);
-    panel.setFillColor(sf::Color(28, 30, 38));
-    panel.setOutlineThickness(2);
-    panel.setOutlineColor(sf::Color(255, 255, 255, 60));
-    window_.draw(panel);
+    drawPlate(window_, {190.0f, 118.0f, 800.0f, 400.0f}, sf::Color(24, 26, 34, 235), sf::Color(255, 255, 255, 70));
 
     auto titleText = makeText(assets_.font(), title, 32, sf::Color::White);
-    titleText.setPosition(250, 168);
+    titleText.setPosition(230.0f, 146.0f);
     window_.draw(titleText);
 
     auto bodyText = makeText(assets_.font(), body, 20, sf::Color(230, 230, 230));
-    bodyText.setPosition(250, 220);
+    bodyText.setPosition(230.0f, 204.0f);
     window_.draw(bodyText);
 
-    auto hint = makeText(assets_.font(), "点击任意处关闭", 18, sf::Color(180, 180, 180));
-    hint.setPosition(250, 440);
+    auto hint = makeText(assets_.font(), "点击任意处或按 Esc 关闭", 18, sf::Color(180, 180, 180));
+    hint.setPosition(230.0f, 470.0f);
     window_.draw(hint);
 }
 
 void App::drawColorPicker() {
     sf::RectangleShape dim({static_cast<float>(kWidth), static_cast<float>(kHeight)});
-    dim.setFillColor(sf::Color(0, 0, 0, 140));
+    dim.setFillColor(sf::Color(0, 0, 0, 150));
     window_.draw(dim);
-    sf::RectangleShape panel({520, 240});
-    panel.setPosition(330, 200);
-    panel.setFillColor(sf::Color(24, 24, 30));
-    window_.draw(panel);
-    auto title = makeText(assets_.font(), "选个颜色吧", 30, sf::Color::White);
-    centerOrigin(title);
-    title.setPosition(590, 250);
-    window_.draw(title);
+
+    const float panelW = 560.0f;
+    const float panelH = 260.0f;
+    const float panelX = (kWidth - panelW) / 2.0f;
+    const float panelY = 188.0f;
+    if (const auto* dialog = assets_.ui("dialog")) {
+        sf::Sprite sprite(*dialog);
+        sprite.setScale(panelW / static_cast<float>(dialog->getSize().x), panelH / static_cast<float>(dialog->getSize().y));
+        sprite.setPosition(panelX, panelY);
+        window_.draw(sprite);
+    } else {
+        drawPlate(window_, {panelX, panelY, panelW, panelH}, sf::Color(24, 24, 30, 240));
+        auto title = makeText(assets_.font(), "选个颜色吧", 30, sf::Color::White);
+        centerOrigin(title);
+        title.setPosition(kWidth / 2.0f, panelY + 48.0f);
+        window_.draw(title);
+    }
+
     const auto point = mouse();
     const Color colors[] = {Color::Red, Color::Yellow, Color::Green, Color::Blue};
+    const float chip = 72.0f;
+    const float gap = 28.0f;
+    const float total = chip * 4.0f + gap * 3.0f;
+    float x = (kWidth - total) / 2.0f;
+    const float y = panelY + 128.0f;
     for (int i = 0; i < 4; ++i) {
-        const auto& button = colorButtons_[i];
-        if (const auto* chip = assets_.colorChip(colors[i])) {
-            sf::Sprite sprite(*chip);
-            const float scale = button.bounds.width / static_cast<float>(chip->getSize().x);
+        colorButtons_[i].bounds = {x, y, chip, chip};
+        const bool hover = colorButtons_[i].bounds.contains(point);
+        if (hover) {
+            sf::CircleShape ring(chip / 2.0f + 6.0f);
+            ring.setPosition(x - 6.0f, y - 6.0f);
+            ring.setFillColor(sf::Color::Transparent);
+            ring.setOutlineThickness(3);
+            ring.setOutlineColor(sf::Color::White);
+            window_.draw(ring);
+        }
+        if (const auto* chipTex = assets_.colorChip(colors[i])) {
+            sf::Sprite sprite(*chipTex);
+            const float scale = chip / static_cast<float>(chipTex->getSize().x);
             sprite.setScale(scale, scale);
-            sprite.setPosition(button.bounds.left, button.bounds.top);
-            if (button.bounds.contains(point)) {
-                sprite.setColor(sf::Color(255, 255, 255, 220));
-            }
+            sprite.setPosition(x, y);
             window_.draw(sprite);
         } else {
-            drawButton(button, button.bounds.contains(point));
+            drawButton(colorButtons_[i], hover);
         }
+        x += chip + gap;
     }
 }
 
 void App::drawResult() {
     sf::RectangleShape dim({static_cast<float>(kWidth), static_cast<float>(kHeight)});
-    dim.setFillColor(sf::Color(0, 0, 0, 160));
+    dim.setFillColor(sf::Color(0, 0, 0, 170));
     window_.draw(dim);
+    drawPlate(window_, {310.0f, 176.0f, 560.0f, 300.0f}, sf::Color(24, 26, 34, 235), sf::Color(255, 255, 255, 70));
     const bool win = match_.winner() == kHumanIndex;
     auto title = makeText(assets_.font(), win ? "你赢了" : "你输了", 48, sf::Color::White);
     centerOrigin(title);
-    title.setPosition(590, 250);
+    title.setPosition(kWidth / 2.0f, 236.0f);
     window_.draw(title);
     auto detail = makeText(assets_.font(), match_.status(), 22, sf::Color(230, 230, 230));
     centerOrigin(detail);
-    detail.setPosition(590, 310);
+    detail.setPosition(kWidth / 2.0f, 300.0f);
     window_.draw(detail);
     const auto point = mouse();
     for (const auto& button : resultButtons_) {
@@ -748,27 +1029,17 @@ void App::drawGame() {
         sprite.setScale(kWidth / sprite.getLocalBounds().width, kHeight / sprite.getLocalBounds().height);
         window_.draw(sprite);
         sf::RectangleShape dim({static_cast<float>(kWidth), static_cast<float>(kHeight)});
-        dim.setFillColor(sf::Color(0, 20, 10, 35));
+        dim.setFillColor(sf::Color(0, 20, 10, 28));
         window_.draw(dim);
     } else {
         window_.clear(sf::Color(18, 92, 52));
-        sf::CircleShape table(300);
-        table.setScale(1.7f, 1.0f);
-        table.setOrigin(300, 300);
-        table.setPosition(590, 320);
-        table.setFillColor(sf::Color(24, 120, 68));
-        table.setOutlineThickness(10);
-        table.setOutlineColor(sf::Color(196, 154, 72));
-        window_.draw(table);
     }
     drawHands();
     drawCenter();
     drawHud();
     drawAnimation();
-    if (overlay_ == Overlay::Color || match_.phase() == TurnPhase::ChooseColor) {
-        if (match_.currentPlayer() == kHumanIndex || match_.player(kHumanIndex).hand.size() == 7) {
-            drawColorPicker();
-        }
+    if (humanChoosingColor()) {
+        drawColorPicker();
     }
     if (overlay_ == Overlay::Result || match_.phase() == TurnPhase::Finished) {
         drawResult();
@@ -786,14 +1057,13 @@ void App::render() {
                        "功能牌：跳过、反转、+2、变色、+4。\n"
                        "+2 可以叠加；无法叠加时摸走累计张数。\n"
                        "没有合法手牌时才能摸牌。\n"
-                       "摸到能出的牌可以立刻打出。\n"
+                       "摸到能出的牌可以立刻打出，或按空格跳过。\n"
                        "只剩一张牌时必须喊 UNO，否则罚摸两张。");
         } else if (overlay_ == Overlay::About) {
-            std::string body = "UNO 重构版\n使用 SFML 与 C++\n本地对战：你对阵三名电脑。\n存档路径：saves/uno-save.txt";
-            if (!banner_.empty()) {
-                body += "\n" + banner_;
-            }
-            drawDialog("关于", body);
+            drawDialog("关于",
+                       "UNO 重构版\n使用 SFML 与 C++\n本地对战：你对阵三名电脑。\n"
+                       "快捷键：S 保存，U 叫 UNO，空格摸牌或跳过，Esc 返回。\n"
+                       "存档路径：saves/uno-save.txt");
         }
     } else {
         drawGame();
