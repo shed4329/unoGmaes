@@ -25,6 +25,7 @@ add_executable(uno
     src/main.cpp
     src/App.cpp
     src/Assets.cpp
+    src/Fireworks.cpp
     ${UNO_CORE}
 )
 target_include_directories(uno PRIVATE src)
