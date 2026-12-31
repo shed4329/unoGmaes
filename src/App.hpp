@@ -43,6 +43,9 @@ private:
     void drawHud();
     void drawColorPicker();
     void drawResult();
+    void drawAnimation();
+    void startAnimation(AnimKind kind);
+    void maybeAnimate(const Card& card);
 
     int hitButton(const std::vector<Button>& buttons, sf::Vector2f point) const;
     int hitHumanCard(sf::Vector2f point) const;
@@ -68,6 +71,10 @@ private:
     float bannerTimer_ = 0.0f;
     std::string banner_;
     int hoverCard_ = -1;
+    AnimKind animKind_ = AnimKind::Reverse;
+    bool animating_ = false;
+    int animFrame_ = 0;
+    float animTimer_ = 0.0f;
     bool screenshotMode_ = false;
     std::string screenshotDir_;
     int screenshotStep_ = 0;

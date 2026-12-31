@@ -12,10 +12,13 @@ namespace {
 
 constexpr unsigned kCardW = 140;
 constexpr unsigned kCardH = 210;
+constexpr int kDeckCardW = 240;
+constexpr int kDeckCardH = 360;
 constexpr float kPi = 3.14159265f;
 
 std::vector<std::string> fontCandidates() {
     return {
+        "resources/OPPOSans.ttf",
         "resources/UnoUI.otf",
         "resources/font.otf",
         "resources/font.ttf",
@@ -40,6 +43,29 @@ void drawCentered(sf::RenderTarget& target, const sf::Font& font, const std::str
     label.setOrigin(bounds.left + bounds.width / 2.0f, bounds.top + bounds.height / 2.0f);
     label.setPosition(center);
     target.draw(label);
+}
+
+int colorRow(Color color) {
+    switch (color) {
+        case Color::Red:
+            return 0;
+        case Color::Yellow:
+            return 1;
+        case Color::Green:
+            return 2;
+        case Color::Blue:
+            return 3;
+        case Color::Wild:
+            return 0;
+    }
+    return 0;
+}
+
+int rankColumn(Rank rank) {
+    if (rank == Rank::Wild || rank == Rank::WildDrawFour) {
+        return 13;
+    }
+    return static_cast<int>(rank);
 }
 
 }  // namespace
@@ -84,6 +110,10 @@ sf::SoundBuffer Assets::makeTone(float frequency, float seconds, float volume) c
     sf::SoundBuffer buffer;
     buffer.loadFromSamples(samples.data(), samples.size(), 1, sampleRate);
     return buffer;
+}
+
+bool Assets::loadBuffer(sf::SoundBuffer& buffer, const std::string& path) {
+    return std::filesystem::exists(path) && buffer.loadFromFile(path);
 }
 
 sf::Texture Assets::makeCardBack() const {
@@ -155,6 +185,35 @@ sf::Texture Assets::makeCardTexture(const Card& card, Color paint) const {
     return texture;
 }
 
+bool Assets::loadDeckArt() {
+    if (!std::filesystem::exists("resources/deck.png") || !deckImage_.loadFromFile("resources/deck.png")) {
+        return false;
+    }
+    hasDeckArt_ = true;
+    logInfo("载入原版牌面 resources/deck.png");
+    return true;
+}
+
+sf::Texture Assets::sliceDeck(const Card& card) const {
+    int column = rankColumn(card.rank);
+    int row = colorRow(card.color);
+    if (card.rank == Rank::Wild) {
+        column = 13;
+        row = 0;
+    } else if (card.rank == Rank::WildDrawFour) {
+        column = 13;
+        row = 4;
+    }
+
+    sf::Image sub;
+    sub.create(kDeckCardW, kDeckCardH);
+    sub.copy(deckImage_, 0, 0, sf::IntRect(column * kDeckCardW, row * kDeckCardH, kDeckCardW, kDeckCardH));
+    sf::Texture texture;
+    texture.loadFromImage(sub);
+    texture.setSmooth(true);
+    return texture;
+}
+
 void Assets::loadOptionalImages() {
     const std::pair<const char*, const char*> files[] = {
         {"menu", "resources/background.jpg"},
@@ -168,9 +227,49 @@ void Assets::loadOptionalImages() {
         if (texture.loadFromFile(file.second)) {
             texture.setSmooth(true);
             backgrounds_[file.first] = std::move(texture);
-            logInfo(std::string("载入自定义背景 ") + file.second);
+            logInfo(std::string("载入背景 ") + file.second);
         }
     }
+
+    const std::pair<Color, const char*> chips[] = {
+        {Color::Red, "resources/red.png"},
+        {Color::Yellow, "resources/yellow.png"},
+        {Color::Green, "resources/green.png"},
+        {Color::Blue, "resources/blue.png"},
+    };
+    for (const auto& chip : chips) {
+        sf::Texture texture;
+        if (std::filesystem::exists(chip.second) && texture.loadFromFile(chip.second)) {
+            texture.setSmooth(true);
+            colorChips_[chip.first] = std::move(texture);
+        }
+    }
+
+    if (std::filesystem::exists("resources/unoCall.png") && unoBubble_.loadFromFile("resources/unoCall.png")) {
+        unoBubble_.setSmooth(true);
+        hasUnoBubble_ = true;
+    }
+}
+
+void Assets::loadSounds() {
+    if (!loadBuffer(drawBuffer_, "resources/draw.ogg")) {
+        drawBuffer_ = makeTone(420, 0.12f, 0.7f);
+    }
+    if (!loadBuffer(skipBuffer_, "resources/ban.ogg")) {
+        skipBuffer_ = makeTone(180, 0.18f, 0.8f);
+    }
+    if (!loadBuffer(reverseBuffer_, "resources/reverse.ogg")) {
+        reverseBuffer_ = makeTone(520, 0.16f, 0.7f);
+    }
+    clickBuffer_ = makeTone(660, 0.07f, 0.5f);
+    unoBuffer_ = makeTone(740, 0.22f, 0.8f);
+    winBuffer_ = makeTone(880, 0.35f, 0.8f);
+    drawSound_.setBuffer(drawBuffer_);
+    skipSound_.setBuffer(skipBuffer_);
+    reverseSound_.setBuffer(reverseBuffer_);
+    clickSound_.setBuffer(clickBuffer_);
+    unoSound_.setBuffer(unoBuffer_);
+    winSound_.setBuffer(winBuffer_);
 }
 
 void Assets::loadMusic() {
@@ -186,34 +285,63 @@ void Assets::loadMusic() {
     }
 }
 
+void Assets::loadAnimations() {
+    for (int i = 2; i <= 50; ++i) {
+        const std::string path = "resources/animation/rotation/" + std::to_string(i) + ".png";
+        sf::Texture texture;
+        if (std::filesystem::exists(path) && texture.loadFromFile(path)) {
+            reverseFrames_.push_back(std::move(texture));
+        }
+    }
+    for (int i = 1; i <= 2; ++i) {
+        const std::string path = "resources/animation/ban/" + std::to_string(i) + ".png";
+        sf::Texture texture;
+        if (std::filesystem::exists(path) && texture.loadFromFile(path)) {
+            skipFrames_.push_back(std::move(texture));
+        }
+    }
+    for (int i = 1; i <= 11; ++i) {
+        const std::string path = "resources/animation/colorChange/" + std::to_string(i) + ".png";
+        sf::Texture texture;
+        if (std::filesystem::exists(path) && texture.loadFromFile(path)) {
+            colorFrames_.push_back(std::move(texture));
+        }
+    }
+    if (std::filesystem::exists("resources/animation/draw2.png") &&
+        drawTwoSheet_.loadFromFile("resources/animation/draw2.png")) {
+        hasDrawTwo_ = true;
+    }
+    if (std::filesystem::exists("resources/animation/draw4.png") &&
+        drawFourSheet_.loadFromFile("resources/animation/draw4.png")) {
+        hasDrawFour_ = true;
+    }
+}
+
 bool Assets::load() {
     if (!loadFont()) {
         return false;
     }
-    cardBack_ = makeCardBack();
-    drawBuffer_ = makeTone(420, 0.12f, 0.7f);
-    skipBuffer_ = makeTone(180, 0.18f, 0.8f);
-    reverseBuffer_ = makeTone(520, 0.16f, 0.7f);
-    clickBuffer_ = makeTone(660, 0.07f, 0.5f);
-    unoBuffer_ = makeTone(740, 0.22f, 0.8f);
-    winBuffer_ = makeTone(880, 0.35f, 0.8f);
-    drawSound_.setBuffer(drawBuffer_);
-    skipSound_.setBuffer(skipBuffer_);
-    reverseSound_.setBuffer(reverseBuffer_);
-    clickSound_.setBuffer(clickBuffer_);
-    unoSound_.setBuffer(unoBuffer_);
-    winSound_.setBuffer(winBuffer_);
+    loadDeckArt();
+    if (std::filesystem::exists("resources/uno.png") && cardBack_.loadFromFile("resources/uno.png")) {
+        cardBack_.setSmooth(true);
+        logInfo("载入原版牌背 resources/uno.png");
+    } else {
+        cardBack_ = makeCardBack();
+    }
+    loadSounds();
     loadOptionalImages();
+    loadAnimations();
     loadMusic();
     return true;
 }
 
 const sf::Texture& Assets::cardTexture(const Card& card, Color chosenColor) const {
     const Color paint = paintColor(card, chosenColor);
-    const std::string key = card.code() + colorCode(paint);
+    const std::string key = hasDeckArt_ ? card.code() : card.code() + colorCode(paint);
     auto it = cardTextures_.find(key);
     if (it == cardTextures_.end()) {
-        it = cardTextures_.emplace(key, makeCardTexture(card, paint)).first;
+        sf::Texture texture = hasDeckArt_ ? sliceDeck(card) : makeCardTexture(card, paint);
+        it = cardTextures_.emplace(key, std::move(texture)).first;
     }
     return it->second;
 }
@@ -224,6 +352,76 @@ const sf::Texture* Assets::optionalBackground(const std::string& key) const {
         return nullptr;
     }
     return &it->second;
+}
+
+const sf::Texture* Assets::colorChip(Color color) const {
+    auto it = colorChips_.find(color);
+    if (it == colorChips_.end()) {
+        return nullptr;
+    }
+    return &it->second;
+}
+
+const sf::Texture* Assets::unoBubble() const {
+    return hasUnoBubble_ ? &unoBubble_ : nullptr;
+}
+
+int Assets::animFrameCount(AnimKind kind) const {
+    switch (kind) {
+        case AnimKind::Reverse:
+            return static_cast<int>(reverseFrames_.size());
+        case AnimKind::Skip:
+            return skipFrames_.empty() ? 0 : 10;
+        case AnimKind::DrawTwo:
+            return hasDrawTwo_ ? 14 : 0;
+        case AnimKind::DrawFour:
+            return hasDrawFour_ ? 14 : 0;
+        case AnimKind::ColorChange:
+            return colorFrames_.empty() ? 0 : 22;
+    }
+    return 0;
+}
+
+const sf::Texture* Assets::animFrame(AnimKind kind, int frame) const {
+    switch (kind) {
+        case AnimKind::Reverse:
+            if (frame >= 0 && frame < static_cast<int>(reverseFrames_.size())) {
+                return &reverseFrames_[frame];
+            }
+            break;
+        case AnimKind::Skip:
+            if (!skipFrames_.empty()) {
+                return &skipFrames_[frame % static_cast<int>(skipFrames_.size())];
+            }
+            break;
+        case AnimKind::DrawTwo:
+            return hasDrawTwo_ ? &drawTwoSheet_ : nullptr;
+        case AnimKind::DrawFour:
+            return hasDrawFour_ ? &drawFourSheet_ : nullptr;
+        case AnimKind::ColorChange:
+            if (!colorFrames_.empty()) {
+                const int count = static_cast<int>(colorFrames_.size());
+                const int index = frame < count ? frame : (count * 2 - 2 - frame);
+                if (index >= 0 && index < count) {
+                    return &colorFrames_[index];
+                }
+            }
+            break;
+    }
+    return nullptr;
+}
+
+sf::IntRect Assets::animFrameRect(AnimKind kind, int frame) const {
+    if (kind == AnimKind::DrawTwo || kind == AnimKind::DrawFour) {
+        const int col = frame % 7;
+        const int row = frame / 7;
+        return {col * 292, row * 322, 292, 322};
+    }
+    const sf::Texture* texture = animFrame(kind, frame);
+    if (!texture) {
+        return {};
+    }
+    return {0, 0, static_cast<int>(texture->getSize().x), static_cast<int>(texture->getSize().y)};
 }
 
 void Assets::playDraw() { drawSound_.play(); }

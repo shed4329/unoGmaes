@@ -9,7 +9,7 @@
 - 摸牌堆与弃牌堆分开，弃牌堆用完才洗回
 - 万能牌单独记录当前颜色，不再把变色牌当成红牌
 - 存档保存完整对局状态，路径为 `saves/uno-save.txt`
-- 默认用程序绘制牌面，不再依赖未入库的原版素材
+- 使用原版牌面、背景、音效和动画素材
 
 ## 依赖
 
@@ -55,12 +55,8 @@ cmake --build build --config Release
 - 只剩一张牌时点击「叫 UNO」
 - 对局中可保存，回到菜单后可读取
 
-## 自定义
+## 素材
 
-把下面文件放到运行目录的 `resources/` 即可覆盖默认外观：
+`resources/` 使用原版游戏素材：牌面 `deck.png`、牌背 `uno.png`、菜单背景 `background.jpg`、牌桌 `game.png`、音效和动画。
 
-- `background.jpg` 菜单背景
-- `game.png` 牌桌背景
-- `bgm.ogg` 背景音乐
-
-界面字体使用 `resources/UnoUI.otf`（Noto Sans SC 子集，SIL Open Font License）。
+界面优先使用 `resources/OPPOSans.ttf`，找不到时回退到 `resources/UnoUI.otf`。

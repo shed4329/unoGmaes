@@ -304,6 +304,7 @@ void App::handleEvent(const sf::Event& event) {
             } else if (top.rank == Rank::DrawTwo || top.rank == Rank::WildDrawFour) {
                 assets_.playDraw();
             }
+            maybeAnimate(top);
             afterHumanAction();
         }
         return;
@@ -364,7 +365,10 @@ void App::updateAi(float dt) {
             assets_.playSkip();
         } else if (top.rank == Rank::Reverse) {
             assets_.playReverse();
+        } else if (top.rank == Rank::DrawTwo || top.rank == Rank::WildDrawFour) {
+            assets_.playDraw();
         }
+        maybeAnimate(top);
     } else if (decision.type == AiDecision::Type::Pass) {
         match_.passAfterDraw(current);
     } else {
@@ -391,6 +395,17 @@ void App::update(float dt) {
         layoutHumanCards();
         hoverCard_ = hitHumanCard(mouse());
     }
+    if (animating_) {
+        animTimer_ += dt;
+        const float frameTime = animKind_ == AnimKind::Skip ? 0.10f : 0.05f;
+        if (animTimer_ >= frameTime) {
+            animTimer_ = 0.0f;
+            ++animFrame_;
+            if (animFrame_ >= assets_.animFrameCount(animKind_)) {
+                animating_ = false;
+            }
+        }
+    }
 }
 
 void App::drawButton(const Button& button, bool hover) {
@@ -415,8 +430,10 @@ void App::drawButton(const Button& button, bool hover) {
 }
 
 void App::drawCard(const Card& card, sf::Vector2f pos, float scale, bool highlight) {
-    sf::Sprite sprite(assets_.cardTexture(card, match_.currentColor()));
-    sprite.setScale(scale, scale);
+    const sf::Texture& texture = assets_.cardTexture(card, match_.currentColor());
+    sf::Sprite sprite(texture);
+    const float fit = (210.0f * scale) / static_cast<float>(texture.getSize().y);
+    sprite.setScale(fit, fit);
     sprite.setPosition(pos);
     if (highlight) {
         sf::RectangleShape glow({sprite.getGlobalBounds().width + 8, sprite.getGlobalBounds().height + 8});
@@ -430,10 +447,52 @@ void App::drawCard(const Card& card, sf::Vector2f pos, float scale, bool highlig
 }
 
 void App::drawBack(sf::Vector2f pos, float scale, float rotation) {
-    sf::Sprite sprite(assets_.cardBack());
-    sprite.setScale(scale, scale);
+    const sf::Texture& texture = assets_.cardBack();
+    sf::Sprite sprite(texture);
+    const float fit = (210.0f * scale) / static_cast<float>(texture.getSize().y);
+    sprite.setScale(fit, fit);
     sprite.setRotation(rotation);
     sprite.setPosition(pos);
+    window_.draw(sprite);
+}
+
+void App::startAnimation(AnimKind kind) {
+    if (assets_.animFrameCount(kind) <= 0) {
+        return;
+    }
+    animating_ = true;
+    animKind_ = kind;
+    animFrame_ = 0;
+    animTimer_ = 0.0f;
+}
+
+void App::maybeAnimate(const Card& card) {
+    if (card.rank == Rank::Skip) {
+        startAnimation(AnimKind::Skip);
+    } else if (card.rank == Rank::Reverse) {
+        startAnimation(AnimKind::Reverse);
+    } else if (card.rank == Rank::DrawTwo) {
+        startAnimation(AnimKind::DrawTwo);
+    } else if (card.rank == Rank::WildDrawFour) {
+        startAnimation(AnimKind::DrawFour);
+    } else if (card.rank == Rank::Wild) {
+        startAnimation(AnimKind::ColorChange);
+    }
+}
+
+void App::drawAnimation() {
+    if (!animating_) {
+        return;
+    }
+    const sf::Texture* texture = assets_.animFrame(animKind_, animFrame_);
+    if (!texture) {
+        return;
+    }
+    sf::Sprite sprite(*texture);
+    sprite.setTextureRect(assets_.animFrameRect(animKind_, animFrame_));
+    const auto rect = sprite.getTextureRect();
+    sprite.setOrigin(rect.width / 2.0f, rect.height / 2.0f);
+    sprite.setPosition(kWidth / 2.0f, kHeight / 2.0f - 20.0f);
     window_.draw(sprite);
 }
 
@@ -443,7 +502,7 @@ void App::drawMenu() {
         sprite.setScale(kWidth / sprite.getLocalBounds().width, kHeight / sprite.getLocalBounds().height);
         window_.draw(sprite);
         sf::RectangleShape dim({static_cast<float>(kWidth), static_cast<float>(kHeight)});
-        dim.setFillColor(sf::Color(0, 0, 0, 90));
+        dim.setFillColor(sf::Color(0, 0, 0, 50));
         window_.draw(dim);
     } else {
         window_.clear(sf::Color(168, 28, 36));
@@ -492,7 +551,7 @@ void App::drawHands() {
     const float topWidth = 48.0f + topGap * static_cast<float>(std::max(0, topCount - 1));
     float topX = (kWidth - topWidth) / 2.0f;
     for (int i = 0; i < topCount; ++i) {
-        drawBack({topX + i * topGap, 72}, backScale, 0);
+        drawBack({topX + i * topGap, 64}, backScale, 0);
     }
     // Right AI
     for (int i = 0; i < rightCount; ++i) {
@@ -505,11 +564,16 @@ void App::drawHands() {
             label += "  <";
         }
         auto text = makeText(assets_.font(), label, 20, sf::Color::White);
+        const auto bounds = text.getLocalBounds();
+        sf::RectangleShape plate({bounds.width + 12.0f, bounds.height + 10.0f});
+        plate.setPosition(pos.x - 4.0f, pos.y - 2.0f);
+        plate.setFillColor(sf::Color(0, 0, 0, 120));
+        window_.draw(plate);
         text.setPosition(pos);
         window_.draw(text);
     };
     nameAt(1, {28, 118});
-    nameAt(2, {kWidth / 2.0f - 50.0f, 46});
+    nameAt(2, {kWidth / 2.0f - 50.0f, 38});
     nameAt(3, {kWidth - 130.0f, 118});
     nameAt(0, {28, 468});
 
@@ -526,25 +590,44 @@ void App::drawHands() {
 void App::drawCenter() {
     drawBack({455, 250}, 0.64f, 0);
     auto pile = makeText(assets_.font(), "摸牌 " + std::to_string(match_.deck().drawCount()), 18, sf::Color::White);
-    pile.setPosition(455, 390);
+    sf::RectangleShape pilePlate({78, 26});
+    pilePlate.setPosition(451, 386);
+    pilePlate.setFillColor(sf::Color(0, 0, 0, 120));
+    window_.draw(pilePlate);
+    pile.setPosition(455, 388);
     window_.draw(pile);
 
     drawCard(match_.topCard(), {635, 250}, 0.64f, false);
 
-    sf::CircleShape chip(18);
-    chip.setFillColor(toSfColor(match_.currentColor()));
-    chip.setOutlineThickness(3);
-    chip.setOutlineColor(sf::Color::White);
-    chip.setPosition(572, 220);
-    window_.draw(chip);
+    if (const auto* chipTex = assets_.colorChip(match_.currentColor())) {
+        sf::Sprite chip(*chipTex);
+        chip.setPosition(572, 228);
+        window_.draw(chip);
+    } else {
+        sf::CircleShape chip(18);
+        chip.setFillColor(toSfColor(match_.currentColor()));
+        chip.setOutlineThickness(3);
+        chip.setOutlineColor(sf::Color::White);
+        chip.setPosition(572, 220);
+        window_.draw(chip);
+    }
 
     auto color = makeText(assets_.font(), "当前颜色 " + colorName(match_.currentColor()), 18, sf::Color::White);
     centerOrigin(color);
-    color.setPosition(590, 198);
+    color.setPosition(590, 210);
+    sf::RectangleShape colorPlate({120, 26});
+    colorPlate.setOrigin(60, 13);
+    colorPlate.setPosition(590, 210);
+    colorPlate.setFillColor(sf::Color(0, 0, 0, 120));
+    window_.draw(colorPlate);
     window_.draw(color);
 
     auto dir = makeText(assets_.font(), match_.direction() == 1 ? "方向 顺时针" : "方向 逆时针", 18, sf::Color::White);
-    dir.setPosition(530, 420);
+    sf::RectangleShape dirPlate({120, 26});
+    dirPlate.setPosition(524, 416);
+    dirPlate.setFillColor(sf::Color(0, 0, 0, 120));
+    window_.draw(dirPlate);
+    dir.setPosition(530, 418);
     window_.draw(dir);
 }
 
@@ -564,7 +647,12 @@ void App::drawHud() {
     }
 
     auto status = makeText(assets_.font(), match_.status(), 22, sf::Color::White);
-    status.setPosition(280, 24);
+    const auto statusBounds = status.getLocalBounds();
+    sf::RectangleShape statusPlate({statusBounds.width + 16.0f, 32.0f});
+    statusPlate.setPosition(272, 18);
+    statusPlate.setFillColor(sf::Color(0, 0, 0, 130));
+    window_.draw(statusPlate);
+    status.setPosition(280, 22);
     window_.draw(status);
 
     if (bannerTimer_ > 0.0f && !banner_.empty()) {
@@ -617,8 +705,21 @@ void App::drawColorPicker() {
     title.setPosition(590, 250);
     window_.draw(title);
     const auto point = mouse();
-    for (const auto& button : colorButtons_) {
-        drawButton(button, button.bounds.contains(point));
+    const Color colors[] = {Color::Red, Color::Yellow, Color::Green, Color::Blue};
+    for (int i = 0; i < 4; ++i) {
+        const auto& button = colorButtons_[i];
+        if (const auto* chip = assets_.colorChip(colors[i])) {
+            sf::Sprite sprite(*chip);
+            const float scale = button.bounds.width / static_cast<float>(chip->getSize().x);
+            sprite.setScale(scale, scale);
+            sprite.setPosition(button.bounds.left, button.bounds.top);
+            if (button.bounds.contains(point)) {
+                sprite.setColor(sf::Color(255, 255, 255, 220));
+            }
+            window_.draw(sprite);
+        } else {
+            drawButton(button, button.bounds.contains(point));
+        }
     }
 }
 
@@ -647,7 +748,7 @@ void App::drawGame() {
         sprite.setScale(kWidth / sprite.getLocalBounds().width, kHeight / sprite.getLocalBounds().height);
         window_.draw(sprite);
         sf::RectangleShape dim({static_cast<float>(kWidth), static_cast<float>(kHeight)});
-        dim.setFillColor(sf::Color(0, 40, 20, 70));
+        dim.setFillColor(sf::Color(0, 20, 10, 35));
         window_.draw(dim);
     } else {
         window_.clear(sf::Color(18, 92, 52));
@@ -663,6 +764,7 @@ void App::drawGame() {
     drawHands();
     drawCenter();
     drawHud();
+    drawAnimation();
     if (overlay_ == Overlay::Color || match_.phase() == TurnPhase::ChooseColor) {
         if (match_.currentPlayer() == kHumanIndex || match_.player(kHumanIndex).hand.size() == 7) {
             drawColorPicker();
