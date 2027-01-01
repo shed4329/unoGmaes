@@ -49,14 +49,15 @@ cmake --build build --config Release
 
 ## 操作
 
-- 菜单：开始游戏、玩法介绍、关于、读取存档
+- 菜单使用原版按钮图：开始游戏、玩法介绍、关于、读取存档
 - 点击手牌出牌，点击中央牌堆摸牌
 - 打出万能牌后选择颜色
-- 只剩一张牌时点击「叫 UNO」
+- 只剩一张牌时点击原版 UNO 按钮，或按 `U`
 - 对局中可保存，回到菜单后可读取
+- 快捷键：`S` 保存，`空格` 摸牌或跳过，`Esc` 返回
 
 ## 素材
 
-`resources/` 使用原版游戏素材：牌面 `deck.png`、牌背 `uno.png`、菜单背景 `background.jpg`、牌桌 `game.png`、音效和动画。
+`resources/` 使用原版游戏素材：牌面 `deck.png`、牌背 `uno.png`、菜单背景 `background.jpg`、牌桌 `game.png`、原版按钮图、音效和动画。界面只调整排版和交互，不改这些素材文件。
 
 界面优先使用 `resources/OPPOSans.ttf`，找不到时回退到 `resources/UnoUI.otf`。

@@ -251,6 +251,56 @@ void Assets::loadOptionalImages() {
     }
 }
 
+void Assets::loadUiImages() {
+    const std::pair<const char*, const char*> files[] = {
+        {"start", "resources/startGame.png"},
+        {"intro", "resources/intro.png"},
+        {"about", "resources/about.png"},
+        {"load", "resources/readRecord.png"},
+        {"back", "resources/back.png"},
+        {"save", "resources/save.png"},
+        {"unoButton", "resources/one.png"},
+        {"dialog", "resources/dialogBackground.png"},
+        {"left", "resources/left.png"},
+        {"right", "resources/right.png"},
+        {"up", "resources/up.png"},
+        {"down", "resources/down.png"},
+    };
+    for (const auto& file : files) {
+        if (!std::filesystem::exists(file.second)) {
+            continue;
+        }
+        sf::Texture texture;
+        bool loaded = false;
+        if (std::string(file.first) == "dialog") {
+            sf::Image image;
+            if (image.loadFromFile(file.second)) {
+                const auto size = image.getSize();
+                for (unsigned y = 0; y < size.y; ++y) {
+                    for (unsigned x = 0; x < size.x; ++x) {
+                        const bool corner = (x < 48 || x + 48 >= size.x) && (y < 48 || y + 48 >= size.y);
+                        if (!corner) {
+                            continue;
+                        }
+                        const sf::Color pixel = image.getPixel(x, y);
+                        if (pixel.r > 230 && pixel.g > 230 && pixel.b > 230) {
+                            image.setPixel(x, y, sf::Color(pixel.r, pixel.g, pixel.b, 0));
+                        }
+                    }
+                }
+                loaded = texture.loadFromImage(image);
+            }
+        } else {
+            loaded = texture.loadFromFile(file.second);
+        }
+        if (loaded) {
+            texture.setSmooth(true);
+            uiTextures_[file.first] = std::move(texture);
+            logInfo(std::string("载入界面素材 ") + file.second);
+        }
+    }
+}
+
 void Assets::loadSounds() {
     if (!loadBuffer(drawBuffer_, "resources/draw.ogg")) {
         drawBuffer_ = makeTone(420, 0.12f, 0.7f);
@@ -330,6 +380,7 @@ bool Assets::load() {
     }
     loadSounds();
     loadOptionalImages();
+    loadUiImages();
     loadAnimations();
     loadMusic();
     return true;
@@ -364,6 +415,14 @@ const sf::Texture* Assets::colorChip(Color color) const {
 
 const sf::Texture* Assets::unoBubble() const {
     return hasUnoBubble_ ? &unoBubble_ : nullptr;
+}
+
+const sf::Texture* Assets::ui(const std::string& key) const {
+    auto it = uiTextures_.find(key);
+    if (it == uiTextures_.end()) {
+        return nullptr;
+    }
+    return &it->second;
 }
 
 int Assets::animFrameCount(AnimKind kind) const {
