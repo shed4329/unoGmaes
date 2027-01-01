@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Assets.hpp"
+#include "Fireworks.hpp"
 #include "Match.hpp"
 
 #include <SFML/Graphics.hpp>
@@ -38,6 +39,8 @@ private:
     void passTurn();
     void callUno();
     void goToMenu();
+    void beginCelebration();
+    void stopCelebration();
 
     void drawMenu();
     void drawGame();
@@ -72,6 +75,7 @@ private:
     sf::RenderWindow window_;
     Assets assets_;
     Match match_;
+    Fireworks fireworks_;
     sf::Clock clock_;
     sf::Cursor handCursor_;
     sf::Cursor arrowCursor_;

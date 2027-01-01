@@ -34,6 +34,7 @@ public:
     void playClick();
     void playUno();
     void playWin();
+    void playFirework();
 
     sf::Music& music() { return music_; }
     bool hasMusic() const { return hasMusic_; }
@@ -78,12 +79,14 @@ private:
     sf::SoundBuffer clickBuffer_;
     sf::SoundBuffer unoBuffer_;
     sf::SoundBuffer winBuffer_;
+    sf::SoundBuffer fireworkBuffer_;
     sf::Sound drawSound_;
     sf::Sound skipSound_;
     sf::Sound reverseSound_;
     sf::Sound clickSound_;
     sf::Sound unoSound_;
     sf::Sound winSound_;
+    sf::Sound fireworkSound_;
     sf::Music music_;
     bool hasMusic_ = false;
 };

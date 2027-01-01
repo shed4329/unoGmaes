@@ -314,12 +314,30 @@ void Assets::loadSounds() {
     clickBuffer_ = makeTone(660, 0.07f, 0.5f);
     unoBuffer_ = makeTone(740, 0.22f, 0.8f);
     winBuffer_ = makeTone(880, 0.35f, 0.8f);
+    {
+        const unsigned sampleRate = 22050;
+        const float seconds = 0.28f;
+        const auto count = static_cast<std::size_t>(seconds * sampleRate);
+        std::vector<sf::Int16> samples(count);
+        std::uint32_t noise = 0xA341316Cu;
+        for (std::size_t i = 0; i < count; ++i) {
+            noise = noise * 1664525u + 1013904223u;
+            const float t = static_cast<float>(i) / sampleRate;
+            const float env = std::exp(-t * 14.0f);
+            const float crackle = (static_cast<int>(noise >> 16) / 32768.0f) - 1.0f;
+            const float boom = std::sin(2.0f * kPi * 90.0f * t) * std::exp(-t * 10.0f);
+            samples[i] = static_cast<sf::Int16>((crackle * 0.55f + boom * 0.7f) * env * 22000);
+        }
+        fireworkBuffer_.loadFromSamples(samples.data(), samples.size(), 1, sampleRate);
+    }
     drawSound_.setBuffer(drawBuffer_);
     skipSound_.setBuffer(skipBuffer_);
     reverseSound_.setBuffer(reverseBuffer_);
     clickSound_.setBuffer(clickBuffer_);
     unoSound_.setBuffer(unoBuffer_);
     winSound_.setBuffer(winBuffer_);
+    fireworkSound_.setBuffer(fireworkBuffer_);
+    fireworkSound_.setVolume(55);
 }
 
 void Assets::loadMusic() {
@@ -489,5 +507,6 @@ void Assets::playReverse() { reverseSound_.play(); }
 void Assets::playClick() { clickSound_.play(); }
 void Assets::playUno() { unoSound_.play(); }
 void Assets::playWin() { winSound_.play(); }
+void Assets::playFirework() { fireworkSound_.play(); }
 
 }  // namespace uno

@@ -216,6 +216,7 @@ void App::startGame(std::uint32_t seed) {
     aiTimer_ = 0.7f;
     banner_.clear();
     bannerTimer_ = 0.0f;
+    stopCelebration();
     logInfo("开始新对局");
 }
 
@@ -231,10 +232,14 @@ void App::loadGame() {
     overlay_ = Overlay::None;
     banner_.clear();
     bannerTimer_ = 0.0f;
+    stopCelebration();
     if (match_.phase() == TurnPhase::ChooseColor && match_.currentPlayer() == kHumanIndex) {
         overlay_ = Overlay::Color;
     } else if (match_.phase() == TurnPhase::Finished) {
         overlay_ = Overlay::Result;
+        if (match_.winner() == kHumanIndex) {
+            beginCelebration();
+        }
     }
     aiTimer_ = 0.7f;
     logInfo("读取存档成功");
@@ -255,6 +260,9 @@ void App::afterHumanAction() {
     } else if (match_.phase() == TurnPhase::Finished) {
         overlay_ = Overlay::Result;
         assets_.playWin();
+        if (match_.winner() == kHumanIndex) {
+            beginCelebration();
+        }
     } else if (match_.phase() == TurnPhase::UnoCall) {
         assets_.playUno();
     }
@@ -266,6 +274,15 @@ void App::goToMenu() {
     overlay_ = Overlay::None;
     banner_.clear();
     bannerTimer_ = 0.0f;
+    stopCelebration();
+}
+
+void App::beginCelebration() {
+    fireworks_.start(kWidth, kHeight);
+}
+
+void App::stopCelebration() {
+    fireworks_.stop();
 }
 
 void App::playCardAt(int cardIndex) {
@@ -496,6 +513,9 @@ void App::updateAi(float dt) {
     if (match_.phase() == TurnPhase::Finished) {
         overlay_ = Overlay::Result;
         assets_.playWin();
+        if (match_.winner() == kHumanIndex) {
+            beginCelebration();
+        }
     }
 }
 
@@ -526,6 +546,12 @@ void App::update(float dt) {
             if (animFrame_ >= assets_.animFrameCount(animKind_)) {
                 animating_ = false;
             }
+        }
+    }
+    if (fireworks_.active()) {
+        fireworks_.update(dt);
+        if (fireworks_.consumeBursts() > 0) {
+            assets_.playFirework();
         }
     }
     updateCursor();
@@ -1004,18 +1030,23 @@ void App::drawColorPicker() {
 }
 
 void App::drawResult() {
-    sf::RectangleShape dim({static_cast<float>(kWidth), static_cast<float>(kHeight)});
-    dim.setFillColor(sf::Color(0, 0, 0, 170));
-    window_.draw(dim);
-    drawPlate(window_, {310.0f, 176.0f, 560.0f, 300.0f}, sf::Color(24, 26, 34, 235), sf::Color(255, 255, 255, 70));
     const bool win = match_.winner() == kHumanIndex;
+    sf::RectangleShape dim({static_cast<float>(kWidth), static_cast<float>(kHeight)});
+    dim.setFillColor(win ? sf::Color(4, 8, 22, 188) : sf::Color(0, 0, 0, 170));
+    window_.draw(dim);
+    if (win) {
+        fireworks_.draw(window_);
+        drawPlate(window_, {360.0f, 214.0f, 460.0f, 250.0f}, sf::Color(18, 20, 30, 220), sf::Color(255, 230, 140, 90));
+    } else {
+        drawPlate(window_, {310.0f, 176.0f, 560.0f, 300.0f}, sf::Color(24, 26, 34, 235), sf::Color(255, 255, 255, 70));
+    }
     auto title = makeText(assets_.font(), win ? "你赢了" : "你输了", 48, sf::Color::White);
     centerOrigin(title);
-    title.setPosition(kWidth / 2.0f, 236.0f);
+    title.setPosition(kWidth / 2.0f, win ? 268.0f : 236.0f);
     window_.draw(title);
-    auto detail = makeText(assets_.font(), match_.status(), 22, sf::Color(230, 230, 230));
+    auto detail = makeText(assets_.font(), win ? "为你献上礼花" : match_.status(), 22, sf::Color(230, 230, 230));
     centerOrigin(detail);
-    detail.setPosition(kWidth / 2.0f, 300.0f);
+    detail.setPosition(kWidth / 2.0f, win ? 322.0f : 300.0f);
     window_.draw(detail);
     const auto point = mouse();
     for (const auto& button : resultButtons_) {
