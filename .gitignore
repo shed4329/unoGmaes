@@ -1,0 +1,12 @@
+build/
+cmake-build-*/
+.vs/
+out/
+*.user
+*.exe
+*.obj
+*.pdb
+*.ilk
+.DS_Store
+saves/
+screenshots/
